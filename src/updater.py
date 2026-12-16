@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 
 import requests
 
@@ -29,11 +30,14 @@ from version import APP_VERSION, GITHUB_REPO
 log = logging.getLogger(__name__)
 
 RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+RELEASE_FEED = f"https://github.com/{GITHUB_REPO}/releases.atom"
+DOWNLOAD_BASE = f"https://github.com/{GITHUB_REPO}/releases/download"
 ASSET_NAME = "StealthInterviewCoPilot.exe"
 VERSIONED_ASSET = "StealthInterviewCoPilot-v{version}.exe"
 PATCH_TEMPLATE = "StealthInterviewCoPilot-v{old}-to-v{new}.bsdiff"
 TIMEOUT = 20
 CHUNK = 1 << 18
+USER_AGENT = f"StealthCoPilot/{APP_VERSION}"
 
 # (bytes downloaded, total bytes when the server tells us, else 0)
 Progress = Callable[[int, int], None]
@@ -82,6 +86,68 @@ def _installer_asset(assets: list, version: str) -> dict | None:
     return None
 
 
+def _remote_size(url: str) -> int:
+    """Content-Length of a release asset without downloading its body."""
+    try:
+        with requests.get(url, stream=True, timeout=TIMEOUT,
+                          headers={"User-Agent": USER_AGENT}) as response:
+            if response.status_code != 200:
+                return 0
+            return int(response.headers.get("Content-Length") or 0)
+    except (requests.RequestException, ValueError):
+        return 0
+
+
+def _check_via_feed() -> Update | None:
+    """Fallback when api.github.com refuses (HTTP 403 rate limit).
+
+    The public releases atom feed is not rate limited; asset URLs follow the
+    fixed tag/name pattern, so the updater still finds a new build.
+    """
+    try:
+        response = requests.get(
+            RELEASE_FEED,
+            timeout=TIMEOUT,
+            headers={"Accept": "application/atom+xml", "User-Agent": USER_AGENT},
+        )
+        if response.status_code != 200:
+            log.info("Release feed returned HTTP %s", response.status_code)
+            return None
+    except requests.RequestException as exc:
+        log.info("Release feed failed: %s", exc)
+        return None
+    match = re.search(r"/releases/tag/([^\"'<>\s]+)", response.text)
+    if not match:
+        log.info("Release feed has no tagged release yet")
+        return None
+    tag = match.group(1)
+    if not is_newer(tag):
+        return None
+    version = tag.lstrip("vV")
+    url = f"{DOWNLOAD_BASE}/{tag}/{VERSIONED_ASSET.format(version=version)}"
+    size = _remote_size(url)
+    if not size:
+        alt = f"{DOWNLOAD_BASE}/{tag}/{ASSET_NAME}"
+        alt_size = _remote_size(alt)
+        if alt_size:
+            url, size = alt, alt_size
+    patch_url = f"{DOWNLOAD_BASE}/{tag}/{PATCH_TEMPLATE.format(old=APP_VERSION, new=version)}"
+    patch_size = _remote_size(patch_url)
+    if not patch_size:
+        patch_url = ""
+    update = Update(
+        version=version,
+        notes="",
+        url=url,
+        size=size,
+        patch_url=patch_url,
+        patch_size=patch_size,
+    )
+    log.info("Update %s found through the release feed (delta %s)", version,
+             f"{patch_size / 1048576:.2f} MB" if patch_url else "unavailable")
+    return update
+
+
 def check() -> Update | None:
     """Return the newest published release when it beats the running build."""
     try:
@@ -89,15 +155,15 @@ def check() -> Update | None:
             RELEASE_API,
             timeout=TIMEOUT,
             headers={"Accept": "application/vnd.github+json",
-                     "User-Agent": f"StealthCoPilot/{APP_VERSION}"},
+                     "User-Agent": USER_AGENT},
         )
         if response.status_code != 200:
-            log.info("Update check returned HTTP %s", response.status_code)
-            return None
+            log.info("Update check returned HTTP %s; trying the release feed", response.status_code)
+            return _check_via_feed()
         data = response.json()
     except (requests.RequestException, ValueError) as exc:
-        log.info("Update check failed: %s", exc)
-        return None
+        log.info("Update check failed: %s; trying the release feed", exc)
+        return _check_via_feed()
 
     tag = str(data.get("tag_name") or "")
     if not tag or not is_newer(tag):
