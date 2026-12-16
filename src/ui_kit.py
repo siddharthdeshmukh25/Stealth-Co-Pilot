@@ -25,16 +25,16 @@ from paths import resource_path
 THEMES: dict[str, dict[str, str]] = {
     "light": {
         "BG": "#FFFFFF",          # page
-        "BG_SOFT": "#FBFBFC",     # sidebar rail
+        "BG_SOFT": "#F6F7F9",     # sidebar rail
         "PANEL": "#FFFFFF",       # cards
-        "PANEL_HIGH": "#F6F7F8",  # pressed / active segment
-        "PANEL_HOVER": "#EFF1F3",
+        "PANEL_HIGH": "#F1F3F5",  # pressed / active segment
+        "PANEL_HOVER": "#E9ECEF",
         "FIELD": "#FCFCFD",
-        "LINE": "#E5E7EB",        # the 1px hairline
-        "LINE_SOFT": "#F0F1F3",
+        "LINE": "#D9DEE4",        # the 1px hairline
+        "LINE_SOFT": "#E9ECEF",
         "TEXT": "#0D0F12",
-        "TEXT_DIM": "#565D66",
-        "MUTED": "#8B9199",
+        "TEXT_DIM": "#4C545E",
+        "MUTED": "#6F7782",
         "ACCENT": "#C4F53C",      # neon-lime fill
         "ACCENT_BRIGHT": "#D6FF63",
         "ACCENT_INK": "#161B0A",  # text on lime
@@ -58,11 +58,11 @@ THEMES: dict[str, dict[str, str]] = {
         "PANEL_HIGH": "#171A20",
         "PANEL_HOVER": "#1E222A",
         "FIELD": "#0E1014",
-        "LINE": "#232830",
-        "LINE_SOFT": "#1A1D23",
+        "LINE": "#2A3039",
+        "LINE_SOFT": "#1D2127",
         "TEXT": "#F4F6F8",
-        "TEXT_DIM": "#A0A8B2",
-        "MUTED": "#6E7681",
+        "TEXT_DIM": "#A9B1BC",
+        "MUTED": "#7D8590",
         "ACCENT": "#C4F53C",
         "ACCENT_BRIGHT": "#D6FF63",
         "ACCENT_INK": "#141A06",
@@ -821,9 +821,9 @@ class NavItem(Surface):
         self.create_text(badge_x + badge_size / 2, height / 2, text=glyph, fill=badge_fg,
                          font=font(10, "semibold"))
         text_x = badge_x + badge_size + S(12)
-        self.create_text(text_x, height / 2 - S(9), text=self.title, anchor="w",
+        self.create_text(text_x, height / 2 - S(11), text=self.title, anchor="w",
                          fill=TEXT if reached else TEXT_DIM, font=font(14, "semibold"))
-        self.create_text(text_x, height / 2 + S(9), text=self.caption, anchor="w",
+        self.create_text(text_x, height / 2 + S(10), text=self.caption, anchor="w",
                          fill=MUTED if not active else TEXT_DIM, font=font(11))
 
 

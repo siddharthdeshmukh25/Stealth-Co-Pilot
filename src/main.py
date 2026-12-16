@@ -418,7 +418,7 @@ class InterviewSetup:
         if self.account:
             label(self.sidebar, "SETUP FLOW", 10, ui.MUTED, "medium").pack(anchor="w", padx=S(6), pady=(0, S(6)))
             for index, (title, caption) in enumerate(STEPS, start=1):
-                item = NavItem(self.sidebar, index, title, caption, height=44, command=self._nav_clicked)
+                item = NavItem(self.sidebar, index, title, caption, height=50, command=self._nav_clicked)
                 item.pack(fill="x", pady=S(1))
                 self._nav_items[index] = item
 
@@ -436,7 +436,7 @@ class InterviewSetup:
             tk.Frame(self.sidebar, bg=ui.LINE, height=1).pack(fill="x", padx=S(6), pady=S(13))
             label(self.sidebar, "RECORDS", 10, ui.MUTED, "medium").pack(anchor="w", padx=S(6), pady=(0, S(5)))
             self.history_item = NavItem(self.sidebar, HISTORY_STEP, "Interview history", "Past questions",
-                                        height=44, command=self._nav_clicked, glyph="↺")
+                                        height=50, command=self._nav_clicked, glyph="↺")
             self.history_item.pack(fill="x", pady=S(1))
             self._build_account_box()
         else:
