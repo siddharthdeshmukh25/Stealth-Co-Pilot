@@ -239,6 +239,7 @@ class InterviewSetup:
         self.update_count = None
         self.navbar_right: tk.Frame | None = None
         self.update_button: Button | None = None
+        self._announce_update_check = False
 
         # One Firebase account for the EXE and the web app. A stored session skips
         # the sign-in screen; it is re-validated against the auth server below.
@@ -2094,29 +2095,60 @@ class InterviewSetup:
 
     # ------------------------------------------------------------- updates
     def _mount_update_button(self) -> None:
-        """Offer the new build in the top bar as soon as the check finds one."""
+        """Top-bar update control: the offer when a build exists, else the version."""
         frame = self.navbar_right
-        if self.update is None or frame is None or not frame.winfo_exists():
+        if frame is None or not frame.winfo_exists():
             return
-        if self.update_button is not None and self.update_button.winfo_exists():
-            return
-        self.update_button = Button(frame, text=f"Update v{self.update.version}", icon="⇪",
-                                    command=self._install_update, variant="secondary",
-                                    height=30, size=11, radius=9)
-        self.update_button.pack(side="right", padx=(0, S(8)))
+        if self.update_button is not None:
+            try:
+                if self.update_button.winfo_exists():
+                    if self.update is not None:
+                        self.update_button.set_text(f"Update v{self.update.version}")
+                    return
+            except tk.TclError:
+                pass
+            self.update_button = None
+        if self.update is not None:
+            self.update_button = Button(frame, text=f"Update v{self.update.version}", icon="⇪",
+                                        command=self._install_update, variant="accent",
+                                        height=30, size=11, radius=9)
+        else:
+            self.update_button = Button(frame, text=f"v{APP_VERSION}", icon="✓",
+                                        command=self._recheck_updates, variant="secondary",
+                                        height=30, size=11, radius=9)
+        self.update_button.pack(side="right", padx=(0, S(8)), before=self.theme_button)
+
+    def _recheck_updates(self) -> None:
+        """Clicking the version chip asks GitHub again instead of waiting."""
+        show_toast(self.root, "Checking for updates…", "info", 1400)
+        self._announce_update_check = True
+        self._check_updates_async()
 
     def _check_updates_async(self) -> None:
         """Ask GitHub for the latest release without blocking the UI."""
+        if self.update is not None:
+            return
         threading.Thread(target=self._check_updates, name="copilot-update-check", daemon=True).start()
+        # Keep looking while the app is open so a release published later shows up
+        # in the top bar without a restart.
+        self.root.after(10 * 60 * 1000, self._check_updates_async)
 
     def _check_updates(self) -> None:
         try:
             found = check_for_update()
         except Exception:  # noqa: BLE001 - an update check must never crash the app
-            log.debug("Update check failed", exc_info=True)
+            log.warning("Update check failed", exc_info=True)
             return
         if found is not None:
             self._post(lambda: self._update_found(found))
+        else:
+            self._post(self._no_update_found)
+
+    def _no_update_found(self) -> None:
+        self._mount_update_button()
+        if getattr(self, "_announce_update_check", False):
+            self._announce_update_check = False
+            show_toast(self.root, f"Already on the latest version (v{APP_VERSION})", "success", 2400)
 
     def _update_found(self, update: Update) -> None:
         self.update = update
@@ -2152,20 +2184,24 @@ class InterviewSetup:
         if update is None:
             return
         window = tk.Toplevel(self.root)
-        window.title(APP_TITLE)
+        window.title(f"Updating {APP_TITLE}")
         window.configure(bg=ui.BG)
         window.transient(self.root)
         window.resizable(False, False)
         window.protocol("WM_DELETE_WINDOW", lambda: None)
+        try:
+            window.iconbitmap(str(resource_path("assets/stealth_copilot.ico")))
+        except tk.TclError:
+            pass
         body = tk.Frame(window, bg=ui.BG, padx=S(24), pady=S(22))
         body.pack(fill="both", expand=True)
         label(body, f"Updating to v{update.version}", 14, ui.TEXT, "semibold").pack(anchor="w")
         detail = label(body, "Preparing the download...", 11, ui.MUTED)
         detail.pack(anchor="w", pady=(S(4), 0))
-        bar = Progress(body, height=6, bg=ui.BG)
+        bar = Progress(body, height=8, bg=ui.BG)
         bar.pack(fill="x", pady=(S(14), 0))
         bar.configure(width=S(360))
-        count = label(body, "", 10, ui.MUTED)
+        count = label(body, "0.0 MB", 10, ui.MUTED)
         count.pack(anchor="w", pady=(S(8), 0))
         self.update_window = window
         self.update_bar = bar
@@ -2175,6 +2211,13 @@ class InterviewSetup:
         x = self.root.winfo_rootx() + max(0, (self.root.winfo_width() - window.winfo_width()) // 2)
         y = self.root.winfo_rooty() + max(0, (self.root.winfo_height() - window.winfo_height()) // 3)
         window.geometry(f"+{x}+{y}")
+        # Keep the progress popup above the main window until the swap starts.
+        try:
+            window.attributes("-topmost", True)
+            window.lift()
+            window.focus_force()
+        except tk.TclError:
+            pass
 
     def _update_progress(self, done: int, total: int) -> None:
         bar = self.update_bar
