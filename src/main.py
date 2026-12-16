@@ -156,6 +156,54 @@ def response_error(response) -> str:
     return f"HTTP {response.status_code} from the local backend"
 
 
+def _set_windows_app_id() -> None:
+    """Give Windows a stable identity so the taskbar stops reusing the old icon."""
+    if os.name != "nt":
+        return
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+            "SiddharthDeshmukh.StealthCoPilot.Desktop.1")
+    except (AttributeError, OSError):
+        pass
+
+
+def _apply_window_icon(window: tk.Misc) -> None:
+    """Set the caption and taskbar icon from the bundled ICO on every launch.
+
+    Tk's iconbitmap alone left Windows showing the cached icon of the old EXE, so
+    the same ICO is also pushed straight to the window with WM_SETICON for both
+    the big (taskbar / Alt-Tab) and small (title bar) sizes.
+    """
+    path = resource_path("assets/stealth_copilot.ico")
+    try:
+        window.iconbitmap(str(path))
+    except tk.TclError:
+        log.exception("Could not load the app window icon")
+    if os.name != "nt":
+        return
+    try:
+        from ctypes import wintypes
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.LoadImageW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT,
+                                      ctypes.c_int, ctypes.c_int, wintypes.UINT]
+        user32.LoadImageW.restype = wintypes.HANDLE
+        user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT,
+                                        wintypes.WPARAM, wintypes.LPARAM]
+        user32.SendMessageW.restype = ctypes.c_void_p
+        user32.GetParent.argtypes = [wintypes.HWND]
+        user32.GetParent.restype = wintypes.HWND
+        window.update_idletasks()
+        hwnd = user32.GetParent(window.winfo_id()) or window.winfo_id()
+        image_icon, load_from_file, wm_seticon = 1, 0x10, 0x80
+        # ICON_BIG (1) draws the taskbar and Alt-Tab icon, ICON_SMALL (0) the caption.
+        for kind, edge in ((1, 32), (0, 16)):
+            handle = user32.LoadImageW(None, str(path), image_icon, edge, edge, load_from_file)
+            if handle:
+                user32.SendMessageW(hwnd, wm_seticon, kind, handle)
+    except Exception:  # noqa: BLE001 - an icon is decoration, never a crash
+        log.debug("Could not set the Win32 window icon", exc_info=True)
+
+
 def _apply_title_bar(root: tk.Tk, dark: bool) -> None:
     """Match the Windows caption to the app theme when the build supports it."""
     if os.name != "nt":
@@ -184,10 +232,7 @@ class InterviewSetup:
         root.geometry(f"{S(1180)}x{S(812)}")
         root.minsize(S(1060), S(730))
         root.protocol("WM_DELETE_WINDOW", self.close_window)
-        try:
-            root.iconbitmap(str(resource_path("assets/stealth_copilot.ico")))
-        except tk.TclError:
-            log.exception("Could not load the app window icon")
+        _apply_window_icon(root)
         _apply_title_bar(root, ui.is_dark())
 
         self.backend_url = os.environ.get("COPILOT_BACKEND_URL", PRODUCTION_BACKEND_URL).rstrip("/")
@@ -2189,10 +2234,7 @@ class InterviewSetup:
         window.transient(self.root)
         window.resizable(False, False)
         window.protocol("WM_DELETE_WINDOW", lambda: None)
-        try:
-            window.iconbitmap(str(resource_path("assets/stealth_copilot.ico")))
-        except tk.TclError:
-            pass
+        _apply_window_icon(window)
         body = tk.Frame(window, bg=ui.BG, padx=S(24), pady=S(22))
         body.pack(fill="both", expand=True)
         label(body, f"Updating to v{update.version}", 14, ui.TEXT, "semibold").pack(anchor="w")
@@ -2349,6 +2391,7 @@ if __name__ == "__main__":
 
     ui.set_scale(ui.enable_dpi_awareness())
     configure_logging()
+    _set_windows_app_id()
     root = tk.Tk()
     InterviewSetup(root)
     root.mainloop()
