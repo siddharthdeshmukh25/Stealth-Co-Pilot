@@ -71,6 +71,7 @@ STEPS = (
 # Not a wizard step: the sidebar entry that opens saved interviews.
 HISTORY_STEP = 5
 JOB_DESCRIPTION_LIMIT = 500
+JOB_TITLE_LIMIT = 100
 
 
 def _address_preference(address: str) -> tuple[int, str]:
@@ -1007,6 +1008,7 @@ class InterviewSetup:
         self._section("INTERVIEW / TARGET ROLE", pady=(16, 8))
         self.title_entry = Entry(self.content, placeholder="e.g. Senior Backend Engineer · Razorpay",
                                  icon="briefcase", height=48, size=16,
+                                 max_length=JOB_TITLE_LIMIT,
                                  on_change=lambda _value: self._update_continue_state())
         self.title_entry.pack(fill="x")
         if self.job_title_value:
@@ -1651,7 +1653,7 @@ class InterviewSetup:
             return
         self.session_id = str(saved.get("session_id") or "")
         self.pairing_code = str(saved.get("pairing_code") or "")
-        self.job_title_value = str(saved.get("job_title") or self.job_title_value)
+        self.job_title_value = str(saved.get("job_title") or self.job_title_value)[:JOB_TITLE_LIMIT]
         self.job_description_value = str(saved.get("job_description") or self.job_description_value)
         self.resume_path = str(saved.get("resume_path") or self.resume_path)
         self.mobile_url = self._mobile_url(self.session_id)

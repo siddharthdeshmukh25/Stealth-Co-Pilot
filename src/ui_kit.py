@@ -813,12 +813,14 @@ class Entry(Surface):
 
     def __init__(self, parent, placeholder: str = "", initial: str = "", height: int = 48,
                  radius: int = RADIUS_CONTROL, size: float = 16, bg: str | None = None,
-                 icon: str = "", on_change=None):
+                 icon: str = "", on_change=None, max_length: int | None = None):
         super().__init__(parent, height=height, bg=bg or _parent_bg(parent))
         self.radius = S(radius)
         self.placeholder = placeholder
         self.icon = icon
         self.on_change = on_change
+        self.max_length = max_length
+        self._clipping = False
         self._focused = False
         self.height = S(height)
         self.var = tk.StringVar(value=initial)
@@ -837,6 +839,13 @@ class Entry(Surface):
     def _on_var_write(self, *_args) -> None:
         if getattr(self, "_placeholder_active", False):
             return
+        if self.max_length and not self._clipping:
+            value = self.var.get()
+            if len(value) > self.max_length:
+                self._clipping = True
+                self.var.set(value[:self.max_length])
+                self._clipping = False
+                return
         if self.on_change:
             self.on_change(self.get())
 
