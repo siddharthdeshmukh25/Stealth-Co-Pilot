@@ -20,9 +20,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-import bsdiff4
-import requests
-
 from paths import app_data_dir
 from version import APP_VERSION, GITHUB_REPO
 
@@ -191,23 +188,45 @@ def is_frozen() -> bool:
     return bool(getattr(sys, "frozen", False))
 
 
+def _bsdiff_module():
+    """Import bsdiff4 only when a patch is really applied.
+
+    A frozen build once shipped a broken bsdiff4 bundle and the top-level import
+    stopped the whole EXE from starting. The delta path is optional: when the
+    module cannot load, the updater downloads the full EXE instead.
+    """
+    try:
+        import bsdiff4  # noqa: PLC0415 - deliberately lazy
+        return bsdiff4
+    except Exception:  # noqa: BLE001 - any import problem just disables the delta path
+        log.warning("bsdiff4 is unavailable; using the full download", exc_info=True)
+        return None
+
+
 def build_update(update: Update, progress: Progress | None = None,
                  status: Status | None = None) -> Path:
     """Download the delta patch (or the full EXE) and return the new binary."""
-    if update.has_patch and is_frozen():
-        if status is not None:
-            status(f"Downloading the {update.patch_size / 1048576:.1f} MB update")
+    target = update_dir() / f"StealthInterviewCoPilot-{update.version}.exe"
+    module = _bsdiff_module() if (update.has_patch and is_frozen()) else None
+    if module is not None:
         patch_file = update_dir() / f"copilot-{update.version}.bsdiff"
-        _stream(update.patch_url, patch_file, update.patch_size, progress)
-        if status is not None:
-            status("Applying the update")
-        target = update_dir() / f"StealthInterviewCoPilot-{update.version}.exe"
-        current = Path(sys.executable).resolve().read_bytes()
-        rebuilt = bsdiff4.patch(current, patch_file.read_bytes())
-        target.write_bytes(rebuilt)
-        patch_file.unlink(missing_ok=True)
-        log.info("Applied delta patch for v%s (%s bytes)", update.version, len(rebuilt))
-    else:
+        try:
+            if status is not None:
+                status(f"Downloading the {update.patch_size / 1048576:.1f} MB update")
+            _stream(update.patch_url, patch_file, update.patch_size, progress)
+            if status is not None:
+                status("Applying the update")
+            current = Path(sys.executable).resolve().read_bytes()
+            rebuilt = module.patch(current, patch_file.read_bytes())
+            target.write_bytes(rebuilt)
+            log.info("Applied delta patch for v%s (%s bytes)", update.version, len(rebuilt))
+        except Exception:  # noqa: BLE001 - a bad patch must not block the update
+            log.exception("Delta patch failed; downloading the full EXE instead")
+            target.unlink(missing_ok=True)
+            module = None
+        finally:
+            patch_file.unlink(missing_ok=True)
+    if module is None:
         if status is not None:
             status(f"Downloading v{update.version}")
         target = download(update, progress)
