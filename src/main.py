@@ -40,8 +40,8 @@ import updater
 from updater import Update, apply_and_restart, build_update, check as check_for_update
 from version import APP_VERSION
 from ws_client import AudioWebSocketClient
-from ui_kit import (Button, Card, Entry, LoadingOverlay, Meter, NavItem, Pill, Progress,
-                    TextArea, S, label, show_toast)
+from ui_kit import (Button, Card, DropZone, Entry, LoadingOverlay, Meter, NavItem, Pill,
+                    Progress, RingIndicator, SkeletonList, TextArea, S, label, show_toast)
 
 log = logging.getLogger(__name__)
 
@@ -438,18 +438,19 @@ class InterviewSetup:
 
         self.shell = tk.Frame(self.root, bg=ui.BG)
         self.shell.pack(fill="both", expand=True)
-        self.shell.grid_columnconfigure(0, minsize=S(210), weight=0)
+        sidebar_w = S(236)
+        self.shell.grid_columnconfigure(0, minsize=sidebar_w, weight=0)
         self.shell.grid_columnconfigure(2, weight=1)
         self.shell.grid_rowconfigure(0, weight=1)
 
-        self.sidebar = tk.Frame(self.shell, bg=ui.BG_SOFT, width=S(210), padx=S(10), pady=S(14))
+        self.sidebar = tk.Frame(self.shell, bg=ui.BG_SOFT, width=sidebar_w, padx=S(12), pady=S(16))
         self.sidebar.grid(row=0, column=0, sticky="nsew")
         self.sidebar.grid_propagate(False)
         self.sidebar_rule = tk.Frame(self.shell, bg=ui.LINE, width=1)
         self.sidebar_rule.grid(row=0, column=1, sticky="ns")
 
         brand = tk.Frame(self.sidebar, bg=ui.BG_SOFT)
-        brand.pack(fill="x", padx=S(6), pady=(S(2), S(22)))
+        brand.pack(fill="x", padx=S(4), pady=(S(2), S(20)))
         try:
             icon = Image.open(resource_path("assets/stealth_copilot.png")).convert("RGBA")
             self.brand_icon = ImageTk.PhotoImage(icon.resize((S(28), S(28)), Image.Resampling.LANCZOS))
@@ -462,28 +463,30 @@ class InterviewSetup:
         self.ready_rows = {}
         self.history_item = None
         if self.account:
-            label(self.sidebar, "SETUP FLOW", 10, ui.MUTED, "medium").pack(anchor="w", padx=S(6), pady=(0, S(6)))
+            label(self.sidebar, "SETUP FLOW", 12, ui.MUTED, "semibold").pack(anchor="w", padx=S(8), pady=(0, S(6)))
+            glyphs = ("file-text", "briefcase", "clipboard-check", "smartphone")
             for index, (title, caption) in enumerate(STEPS, start=1):
-                item = NavItem(self.sidebar, index, title, caption, height=50, command=self._nav_clicked)
-                item.pack(fill="x", pady=S(1))
+                item = NavItem(self.sidebar, index, title, caption, height=58,
+                               command=self._nav_clicked, glyph=glyphs[index - 1])
+                item.pack(fill="x", pady=S(2))
                 self._nav_items[index] = item
 
-            tk.Frame(self.sidebar, bg=ui.LINE, height=1).pack(fill="x", padx=S(6), pady=S(13))
-            label(self.sidebar, "READINESS", 10, ui.MUTED, "medium").pack(anchor="w", padx=S(6), pady=(0, S(5)))
+            tk.Frame(self.sidebar, bg=ui.LINE, height=1).pack(fill="x", padx=S(8), pady=S(14))
+            label(self.sidebar, "READINESS", 12, ui.MUTED, "semibold").pack(anchor="w", padx=S(8), pady=(0, S(6)))
             for key, text in (("resume", "Resume loaded"), ("role", "Role context"), ("room", "Room created")):
                 row = tk.Frame(self.sidebar, bg=ui.BG_SOFT)
-                row.pack(fill="x", padx=S(6), pady=S(1))
-                dot = tk.Canvas(row, width=S(8), height=S(8), bg=ui.BG_SOFT, highlightthickness=0, bd=0)
-                dot.pack(side="left", padx=(0, S(8)))
-                marker = dot.create_oval(S(1), S(1), S(7), S(7), fill=ui.LINE, outline="")
-                label(row, text, 10, ui.MUTED).pack(side="left")
-                self.ready_rows[key] = (dot, marker)
+                row.pack(fill="x", padx=S(8), pady=S(3))
+                ring = RingIndicator(row, False, bg=ui.BG_SOFT)
+                ring.pack(side="left", padx=(0, S(10)))
+                text_label = label(row, text, 12, ui.MUTED)
+                text_label.pack(side="left")
+                self.ready_rows[key] = (ring, text_label)
 
-            tk.Frame(self.sidebar, bg=ui.LINE, height=1).pack(fill="x", padx=S(6), pady=S(13))
-            label(self.sidebar, "RECORDS", 10, ui.MUTED, "medium").pack(anchor="w", padx=S(6), pady=(0, S(5)))
+            tk.Frame(self.sidebar, bg=ui.LINE, height=1).pack(fill="x", padx=S(8), pady=S(14))
+            label(self.sidebar, "RECORDS", 12, ui.MUTED, "semibold").pack(anchor="w", padx=S(8), pady=(0, S(6)))
             self.history_item = NavItem(self.sidebar, HISTORY_STEP, "Interview history", "Past questions",
-                                        height=50, command=self._nav_clicked, glyph="↺")
-            self.history_item.pack(fill="x", pady=S(1))
+                                        height=58, command=self._nav_clicked, glyph="history")
+            self.history_item.pack(fill="x", pady=S(2))
             self._build_account_box()
         else:
             # Signed out: the setup flow stays locked behind the sign-in screen.
@@ -494,46 +497,46 @@ class InterviewSetup:
         main.grid_columnconfigure(0, weight=1)
         main.grid_rowconfigure(2, weight=1)
 
-        self.navbar = tk.Frame(main, bg=ui.BG, height=S(54), padx=S(24))
+        self.navbar = tk.Frame(main, bg=ui.BG, height=S(60), padx=S(28))
         self.navbar.grid(row=0, column=0, sticky="ew")
         self.navbar.grid_propagate(False)
         crumb = tk.Frame(self.navbar, bg=ui.BG)
-        crumb.place(x=S(24), rely=0.5, anchor="w")
-        self.crumb_label = label(crumb, "Setup", 13, ui.TEXT, "semibold")
+        crumb.place(x=S(4), rely=0.5, anchor="w")
+        self.crumb_label = label(crumb, "Setup", 16, ui.TEXT, "semibold")
         self.crumb_label.pack(side="left")
 
         right = tk.Frame(self.navbar, bg=ui.BG)
-        right.place(relx=1.0, x=-S(24), rely=0.5, anchor="e")
-        # Sun / moon glyph instead of a Light-Dark word switch.
-        self.theme_button = Button(right, text="", icon="☾" if ui.is_dark() else "☀",
-                                   command=self._toggle_theme, variant="secondary",
-                                   width=S(38), height=30, size=17, radius=9, padx=0)
+        right.place(relx=1.0, x=-S(4), rely=0.5, anchor="e")
+        self.theme_button = Button(right, text="", icon="moon" if ui.is_dark() else "sun",
+                                   command=self._toggle_theme, variant="ghost",
+                                   width=36, height=36, size=18, radius=10, padx=0)
         self.theme_button.pack(side="right")
         self.navbar_right = right
         self._mount_update_button()
-        self.server_pill = Pill(right, "Ready", ui.ACCENT_TEXT, height=24, size=10)
-        self.server_pill.pack(side="right", padx=(0, S(8)))
+        self.server_pill = Pill(right, "Ready", ui.ACCENT, height=30, size=12)
+        self.server_pill.pack(side="right", padx=(0, S(10)))
+        self.server_pill.set("Ready", ui.ACCENT, pulsing=True)
 
         self.navbar_rule = tk.Frame(main, bg=ui.LINE, height=1)
         self.navbar_rule.grid(row=1, column=0, sticky="ew")
 
-        body = tk.Frame(main, bg=ui.BG, padx=S(26), pady=S(18))
+        body = tk.Frame(main, bg=ui.BG, padx=S(28), pady=S(12))
         body.grid(row=2, column=0, sticky="nsew")
         self.main_panel = body
 
         top = tk.Frame(body, bg=ui.BG)
         top.pack(fill="x")
-        self.step_label = label(top, "", 10, ui.ACCENT_TEXT, "semibold")
+        self.step_label = label(top, "", 12, ui.ACCENT_TEXT, "semibold")
         self.step_label.pack(side="left")
-        self.step_counter = label(top, "", 10, ui.MUTED, mono=True)
+        self.step_counter = label(top, "", 12, ui.MUTED, mono=True)
         self.step_counter.pack(side="right")
 
-        self.heading = label(body, "", 28, ui.TEXT, "semibold")
-        self.heading.pack(anchor="w", pady=(S(7), S(5)))
-        self.subheading = label(body, "", 13, ui.TEXT_DIM, wraplength=S(760), justify="left", anchor="w")
-        self.subheading.pack(anchor="w", fill="x", pady=(0, S(14)))
-        self.progress = Progress(body, height=3)
-        self.progress.pack(fill="x", pady=(0, S(16)))
+        self.heading = label(body, "", 32, ui.TEXT, "bold")
+        self.heading.pack(anchor="w", pady=(S(4), S(4)))
+        self.subheading = label(body, "", 14, ui.TEXT_DIM, wraplength=S(760), justify="left", anchor="w")
+        self.subheading.pack(anchor="w", fill="x", pady=(0, S(12)))
+        self.progress = Progress(body, height=6, steps=len(STEPS))
+        self.progress.pack(fill="x", pady=(0, S(12)))
 
         self.content = tk.Frame(body, bg=ui.BG)
         self.content.pack(fill="both", expand=True)
@@ -556,21 +559,27 @@ class InterviewSetup:
 
     # -------------------------------------------------------------- account
     def _build_account_box(self, locked: bool = False):
-        """Sidebar footer: who is signed in, and the way out."""
+        """Sidebar footer: account, version tag (plain mono text) and sign-out."""
         box = tk.Frame(self.sidebar, bg=ui.BG_SOFT)
-        box.pack(side="bottom", fill="x", padx=S(6), pady=(S(10), S(2)))
-        tk.Frame(box, bg=ui.LINE, height=1).pack(fill="x", pady=(0, S(9)))
+        box.pack(side="bottom", fill="x", padx=S(4), pady=(S(10), S(2)))
+        tk.Frame(box, bg=ui.LINE, height=1).pack(fill="x", pady=(0, S(10)))
         if locked:
-            label(box, "ACCOUNT", 9, ui.MUTED, "medium").pack(anchor="w")
-            label(box, "Sign in to unlock the setup flow", 11, ui.TEXT_DIM,
-                  wraplength=S(178), justify="left", anchor="w").pack(anchor="w", pady=(S(3), 0))
+            label(box, "ACCOUNT", 12, ui.MUTED, "semibold").pack(anchor="w")
+            label(box, "Sign in to unlock the setup flow", 12, ui.TEXT_DIM,
+                  wraplength=S(190), justify="left", anchor="w").pack(anchor="w", pady=(S(4), 0))
             return
         email = str((self.account or {}).get("email") or "")
-        label(box, "SIGNED IN", 9, ui.MUTED, "medium").pack(anchor="w")
-        label(box, email, 11, ui.TEXT, "semibold", wraplength=S(178), justify="left",
-              anchor="w").pack(anchor="w", fill="x", pady=(S(2), S(2)))
-        label(box, f"Desktop v{APP_VERSION}", 9, ui.MUTED).pack(anchor="w", pady=(0, S(8)))
-        self._button(box, "Sign out", self._sign_out, secondary=True, height=28, size=11).pack(fill="x")
+        label(box, "SIGNED IN", 12, ui.MUTED, "semibold").pack(anchor="w", pady=(0, S(8)))
+        avatar = tk.Canvas(box, width=S(36), height=S(36), bg=ui.BG_SOFT,
+                           highlightthickness=0, bd=0)
+        avatar.pack(anchor="w")
+        ui.round_rect(avatar, 0, 0, S(36), S(36), S(18), fill=ui.ACCENT, outline="")
+        avatar.create_text(S(18), S(18), text=(email[:1] or "?").upper(), fill=ui.ACCENT_INK,
+                           font=ui.font(14, "bold"))
+        label(box, email, 13, ui.TEXT, "semibold", wraplength=S(190), justify="left",
+              anchor="w").pack(anchor="w", fill="x", pady=(S(6), 0))
+        label(box, f"v{APP_VERSION}", 12, ui.MUTED, mono=True).pack(anchor="w", pady=(S(8), S(8)))
+        self._button(box, "Sign out", self._sign_out, icon="log-out", height=36, size=13).pack(fill="x")
 
     def _validate_account_async(self):
         """Refresh the saved Firebase session in the background on every launch."""
@@ -825,7 +834,7 @@ class InterviewSetup:
     def _server_mode_ready(self, selected_mode):
         if self.server_mode_var.get() != selected_mode:
             return
-        self.server_pill.set("Ready", ui.ACCENT, pulsing=False)
+        self.server_pill.set("Ready", ui.ACCENT, pulsing=True)
 
     def _backend_fallback(self, url):
         if self.server_mode_var.get() != "VPS Server":
@@ -848,10 +857,10 @@ class InterviewSetup:
         for index, item in self._nav_items.items():
             if index == self.step:
                 item.set_state("active")
-            elif in_history or index <= self.max_step:
+            elif index <= self.max_step:
                 item.set_state("reached")
             else:
-                item.set_state("upcoming")
+                item.set_state("locked")
         if getattr(self, "history_item", None) is not None and self.history_item.winfo_exists():
             self.history_item.set_state("active" if in_history else "upcoming")
         self.progress.set(min(self.step, len(STEPS)) / len(STEPS))
@@ -864,8 +873,9 @@ class InterviewSetup:
             "room": bool(self.session_id),
         }
         for key, done in checks.items():
-            dot, marker = self.ready_rows[key]
-            dot.itemconfigure(marker, fill=ui.ACCENT if done else ui.LINE)
+            ring, text_label = self.ready_rows[key]
+            ring.set_done(done)
+            text_label.configure(fg=ui.TEXT if done else ui.MUTED)
 
     def _nav_clicked(self, step: int):
         if not self.account:
@@ -924,78 +934,84 @@ class InterviewSetup:
             self._slide_in()
 
     def _slide_in(self):
-        """Small eased settle so a step change feels intentional, not abrupt."""
-        frames = 6
+        """Step transition: incoming content settles 8px upward over 240ms."""
+        if not ui.motion_enabled():
+            return
+        started = time.monotonic()
+        duration = 0.24
+        offset = S(8)
 
-        def step(frame: int = 0) -> None:
+        def step() -> None:
             try:
                 if not self.content.winfo_exists():
                     return
             except tk.TclError:
                 return
-            progress = min(1.0, frame / frames)
-            eased = 1 - (1 - progress) ** 3
-            self.content.pack_configure(pady=(int(S(9) * (1 - eased)), 0))
-            if progress < 1.0:
-                self.content.after(14, lambda: step(frame + 1))
+            t = min(1.0, (time.monotonic() - started) / duration)
+            # cubic-bezier(.2,.8,.2,1) approximated by an ease-out quartic
+            eased = 1 - (1 - t) ** 4
+            self.content.pack_configure(pady=(int(offset * (1 - eased)), 0))
+            if t < 1.0:
+                self.content.after(16, step)
 
         step()
 
-    def _section(self, text: str, pady=(0, 7)):
-        lab = label(self.content, text, 10, ui.MUTED, "medium")
-        lab.pack(anchor="w", pady=(0, S(pady[1])) if isinstance(pady, tuple) else S(pady))
+    def _section(self, text: str, pady=(0, 8)):
+        lab = label(self.content, text, 12, ui.MUTED, "semibold")
+        lab.pack(anchor="w", pady=(S(pady[0]), S(pady[1])))
         return lab
 
     def _icon_tile(self, parent, glyph: str, color: str | None = None, fill: str | None = None,
                    size: int = 46):
         color = color or ui.ACCENT_TEXT
-        fill = fill or ui.PANEL_HIGH
+        fill = fill or ui.ACCENT_SOFT
         tile = tk.Canvas(parent, width=S(size), height=S(size), bg=ui.PANEL, highlightthickness=0, bd=0)
         ui.round_rect(tile, 1, 1, S(size) - 1, S(size) - 1, S(12), fill=fill, outline=ui.LINE, width=1)
-        tile.create_text(S(size) / 2, S(size) / 2, text=glyph, fill=color, font=ui.font(18))
+        ui.draw_icon(tile, glyph, S(size) / 2, S(size) / 2, S(22), color)
         return tile
 
     def _guide_card(self, parent, title: str, rows: tuple[tuple[str, str], ...]):
-        """Small numbered explainer that keeps short steps from looking unfinished."""
+        """Compact numbered explainer: 24px lime-tint circles and hairline dividers."""
         card = Card(parent, pad=14)
-        card.pack(side="top", fill="x", pady=(S(18), 0))
-        label(card.body, title, 10, ui.MUTED, "medium").pack(anchor="w", pady=(0, S(8)))
-        for glyph, text in rows:
+        card.pack(side="top", fill="x", pady=(S(8), 0))
+        label(card.body, title, 12, ui.MUTED, "semibold").pack(anchor="w", pady=(0, S(8)))
+        for idx, (glyph, text) in enumerate(rows):
+            if idx:
+                tk.Frame(card.body, bg=ui.LINE_SOFT, height=1).pack(fill="x", pady=S(6))
             row = tk.Frame(card.body, bg=ui.PANEL)
-            row.pack(fill="x", pady=S(3))
-            badge = tk.Canvas(row, width=S(20), height=S(20), bg=ui.PANEL, highlightthickness=0, bd=0)
-            badge.pack(side="left", padx=(0, S(9)))
-            ui.round_rect(badge, 0, 0, S(20), S(20), S(6), fill=ui.ACCENT_SOFT, outline=ui.ACCENT_SOFT, width=0)
-            badge.create_text(S(10), S(10), text=glyph, fill=ui.ACCENT, font=ui.font(9, "semibold"))
-            label(row, text, 12, ui.TEXT_DIM).pack(side="left")
+            row.pack(fill="x")
+            badge = tk.Canvas(row, width=S(24), height=S(24), bg=ui.PANEL, highlightthickness=0, bd=0)
+            badge.pack(side="left", padx=(0, S(12)))
+            ui.round_rect(badge, 0, 0, S(24), S(24), S(12), fill=ui.ACCENT_SOFT, outline="")
+            badge.create_text(S(12), S(12), text=glyph, fill=ui.ACCENT_TEXT, font=ui.font(12, "bold"))
+            label(row, text, 14, ui.TEXT_DIM, wraplength=S(620), justify="left", anchor="w").pack(side="left", fill="x")
         return card
 
     # ------------------------------------------------------------- step 1
     def _render_profile(self):
         footer = tk.Frame(self.content, bg=ui.BG)
-        footer.pack(side="bottom", fill="x", pady=(S(12), 0))
-        self._button(footer, "Continue", self._next_from_profile, primary=True, icon="→", width=S(180)).pack(side="right")
+        footer.pack(side="bottom", fill="x", pady=(S(16), 0))
+        self.continue_btn = Button(footer, text="Continue", command=self._next_from_profile,
+                                   variant="primary", icon="arrow-right", icon_slides=True,
+                                   width=196, height=44, size=14, radius=10,
+                                   tooltip="Add resume and role to continue")
+        self.continue_btn.pack(side="right")
 
         self._section("RESUME PDF")
-        card = Card(self.content, pad=14)
-        card.pack(fill="x")
-        row = tk.Frame(card.body, bg=ui.PANEL)
-        row.pack(fill="x")
-        self._icon_tile(row, "▤").pack(side="left", padx=(0, S(14)))
-        info = tk.Frame(row, bg=ui.PANEL)
-        info.pack(side="left", fill="x", expand=True)
-        self.resume_label = label(info, os.path.basename(self.resume_path) if self.resume_path else "Choose a resume PDF", 15, ui.TEXT, "semibold")
-        self.resume_label.pack(anchor="w")
-        self.resume_hint = label(info, "Ready for this interview" if self.resume_path else "PDF · up to 12 MB", 12, ui.MUTED)
-        self.resume_hint.pack(anchor="w", pady=(S(4), 0))
-        self._button(row, "Browse", self.choose_resume, secondary=True, icon="", width=S(108)).pack(side="right", padx=(S(12), 0))
+        self.dropzone = DropZone(self.content, on_browse=self.choose_resume,
+                                 on_remove=self.remove_resume)
+        self.dropzone.pack(fill="x")
+        if self.resume_path:
+            self.dropzone.set_file(self.resume_path, animate=False)
 
-        self._section("INTERVIEW / TARGET ROLE", pady=(18, 7))
-        self.title_entry = Entry(self.content, placeholder="e.g. Senior Backend Engineer · Razorpay")
-        self.title_entry.configure(width=S(400))
+        self._section("INTERVIEW / TARGET ROLE", pady=(16, 8))
+        self.title_entry = Entry(self.content, placeholder="e.g. Senior Backend Engineer · Razorpay",
+                                 icon="briefcase", height=48, size=16,
+                                 on_change=lambda _value: self._update_continue_state())
         self.title_entry.pack(fill="x")
         if self.job_title_value:
             self.title_entry.set(self.job_title_value)
+        label(self.content, "We tailor every answer to this role.", 12, ui.MUTED).pack(anchor="w", pady=(S(8), 0))
 
         self.error_label = label(self.content, "", 12, ui.DANGER, wraplength=S(600), justify="left", anchor="w")
         self.error_label.pack(anchor="w", fill="x", pady=(S(10), 0))
@@ -1005,13 +1021,27 @@ class InterviewSetup:
             ("2", "Paste the role so answers match the posting"),
             ("3", "Pair the phone, then capture the interviewer's audio"),
         ))
+        self._update_continue_state()
+
+    def _update_continue_state(self):
+        """Continue stays disabled until both a resume and a role are present."""
+        btn = getattr(self, "continue_btn", None)
+        if btn is None or not btn.winfo_exists():
+            return
+        entry = getattr(self, "title_entry", None)
+        title = entry.get() if entry is not None and entry.winfo_exists() else self.job_title_value
+        ready = bool(self.resume_path and str(title or "").strip())
+        btn.set_enabled(ready)
 
     # ------------------------------------------------------------- step 2
     def _render_job_description(self):
         footer = tk.Frame(self.content, bg=ui.BG)
         footer.pack(side="bottom", fill="x", pady=(S(12), 0))
-        self._button(footer, "Review room", self._next_from_jd, primary=True, icon="→", width=S(180)).pack(side="right")
-        self._button(footer, "← Back", lambda: self._go_to_step(1), secondary=True, width=S(100)).pack(side="left")
+        Button(footer, text="Review room", command=self._next_from_jd, variant="primary",
+               icon="arrow-right", icon_slides=True, width=196, height=44, size=14,
+               radius=10).pack(side="right")
+        Button(footer, text="Back", command=lambda: self._go_to_step(1), variant="ghost",
+               icon="arrow-left", width=104, height=44, size=14, radius=10).pack(side="left")
         self.counter_label = label(footer, "", 10, ui.MUTED, mono=True)
         self.counter_label.pack(side="left", padx=(S(14), 0), pady=(S(8), 0))
 
@@ -1044,9 +1074,12 @@ class InterviewSetup:
     def _render_review(self):
         footer = tk.Frame(self.content, bg=ui.BG)
         footer.pack(side="bottom", fill="x", pady=(S(12), 0))
-        self.create_button = self._button(footer, "Create interview room", self.create_session, primary=True, width=S(260))
+        self.create_button = Button(footer, text="Create interview room", command=self.create_session,
+                                    variant="primary", icon="arrow-right", icon_slides=True,
+                                    width=260, height=44, size=14, radius=10)
         self.create_button.pack(side="right")
-        self._button(footer, "← Back", lambda: self._go_to_step(2), secondary=True, width=S(100)).pack(side="left")
+        Button(footer, text="Back", command=lambda: self._go_to_step(2), variant="ghost",
+               icon="arrow-left", width=104, height=44, size=14, radius=10).pack(side="left")
         label(footer, "Codes expire after 10 minutes.", 10, ui.MUTED).pack(side="left", padx=(S(14), 0), pady=(S(8), 0))
 
         # Compact KPI strip: the three facts this room is built from.
@@ -1362,13 +1395,40 @@ class InterviewSetup:
                                               filetypes=[("PDF documents", "*.pdf")], parent=self.root)
         if not selected:
             return
+        dropzone = getattr(self, "dropzone", None)
+        name = os.path.basename(selected)
+        if not selected.lower().endswith(".pdf"):
+            self.resume_path = ""
+            if dropzone is not None and dropzone.winfo_exists():
+                dropzone.show_error("Only PDF files are accepted.")
+            self._update_continue_state()
+            return
+        try:
+            too_big = os.path.getsize(selected) > 12 * 1024 * 1024
+        except OSError:
+            too_big = False
+        if too_big:
+            self.resume_path = ""
+            if dropzone is not None and dropzone.winfo_exists():
+                dropzone.show_error("That PDF is larger than 12 MB.")
+            self._update_continue_state()
+            return
         self.resume_path = selected
-        if hasattr(self, "resume_label") and self.resume_label.winfo_exists():
-            self.resume_label.configure(text=os.path.basename(selected), fg=ui.TEXT)
-            self.resume_hint.configure(text="Ready for this interview", fg=ui.MUTED)
+        if dropzone is not None and dropzone.winfo_exists():
+            dropzone.set_file(selected)
         self._set_error("")
         self._update_chrome()
-        show_toast(self.root, f"Attached {os.path.basename(selected)}", "success", 1600)
+        self._update_continue_state()
+        show_toast(self.root, f"Attached {name}", "success", 1600)
+
+    def remove_resume(self):
+        self.resume_path = ""
+        dropzone = getattr(self, "dropzone", None)
+        if dropzone is not None and dropzone.winfo_exists():
+            dropzone.set_empty()
+        self._set_error("")
+        self._update_chrome()
+        self._update_continue_state()
 
     def _next_from_profile(self):
         self.job_title_value = self.title_entry.get() if hasattr(self, "title_entry") else self.job_title_value
@@ -2003,17 +2063,20 @@ class InterviewSetup:
             return
 
         if self.history_loading and not self.history_items:
-            card = Card(self.content, pad=16)
-            card.pack(fill="x")
-            label(card.body, "Loading saved interviews…", 13, ui.MUTED).pack(anchor="w")
+            skeleton = SkeletonList(self.content, rows=4)
+            skeleton.pack(fill="x")
             return
 
         if not self.history_items:
-            card = Card(self.content, pad=18)
+            card = Card(self.content, pad=20)
             card.pack(fill="x")
-            label(card.body, "No saved interviews yet", 17, ui.TEXT, "semibold").pack(anchor="w")
+            art = tk.Canvas(card.body, width=S(72), height=S(56), bg=ui.PANEL,
+                            highlightthickness=0, bd=0)
+            art.pack(anchor="w", pady=(0, S(8)))
+            ui.draw_icon(art, "history", S(36), S(28), S(44), ui.MUTED, width=max(2, S(2)))
+            label(card.body, "No saved interviews yet", 20, ui.TEXT, "bold").pack(anchor="w")
             label(card.body, "End an interview and its questions, answers and transcript show up here.",
-                  12, ui.TEXT_DIM, wraplength=S(600), justify="left", anchor="w").pack(anchor="w", pady=(S(6), 0))
+                  14, ui.TEXT_DIM, wraplength=S(600), justify="left", anchor="w").pack(anchor="w", pady=(S(6), 0))
             return
 
         card = Card(self.content, pad=8, autosize=False, stretch=True)
@@ -2051,8 +2114,8 @@ class InterviewSetup:
     def _render_history_detail(self, data: dict):
         footer = tk.Frame(self.content, bg=ui.BG)
         footer.pack(side="bottom", fill="x", pady=(S(12), 0))
-        self._button(footer, "← All interviews", self._back_to_history, secondary=True,
-                     width=S(160)).pack(side="left")
+        Button(footer, text="All interviews", command=self._back_to_history, variant="ghost",
+               icon="arrow-left", width=160, height=44, size=14, radius=10).pack(side="left")
 
         head = Card(self.content, pad=16)
         head.pack(fill="x")
@@ -2140,7 +2203,8 @@ class InterviewSetup:
 
     # ------------------------------------------------------------- updates
     def _mount_update_button(self) -> None:
-        """Top-bar update control: the offer when a build exists, else the version."""
+        """Top-bar update control: visible only when a newer build is offered.
+        The current version is plain mono text in the sidebar footer."""
         frame = self.navbar_right
         if frame is None or not frame.winfo_exists():
             return
@@ -2154,14 +2218,10 @@ class InterviewSetup:
                 pass
             self.update_button = None
         if self.update is not None:
-            self.update_button = Button(frame, text=f"Update v{self.update.version}", icon="⇪",
-                                        command=self._install_update, variant="accent",
-                                        height=30, size=11, radius=9)
-        else:
-            self.update_button = Button(frame, text=f"v{APP_VERSION}", icon="✓",
-                                        command=self._recheck_updates, variant="secondary",
-                                        height=30, size=11, radius=9)
-        self.update_button.pack(side="right", padx=(0, S(8)), before=self.theme_button)
+            self.update_button = Button(frame, text=f"Update v{self.update.version}",
+                                        icon="upload-cloud", command=self._install_update,
+                                        variant="primary", height=36, size=12, radius=10)
+            self.update_button.pack(side="right", padx=(0, S(8)), before=self.theme_button)
 
     def _recheck_updates(self) -> None:
         """Clicking the version chip asks GitHub again instead of waiting."""
