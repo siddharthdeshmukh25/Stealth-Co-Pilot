@@ -215,6 +215,11 @@ def build_update(update: Update, progress: Progress | None = None,
     if update.size and target.stat().st_size != update.size:
         target.unlink(missing_ok=True)
         raise RuntimeError("the downloaded update has an unexpected size")
+    # Leftovers from an earlier failed attempt only take disk space; remove them
+    # now that a complete new EXE is staged.
+    for stale in update_dir().glob("StealthInterviewCoPilot-*.exe"):
+        if stale.resolve() != target.resolve():
+            stale.unlink(missing_ok=True)
     return target
 
 
@@ -249,15 +254,19 @@ def apply_and_restart(new_file: Path) -> bool:
             'echo [%DATE% %TIME%] waiting for the app to close >> "%LOG%"',
             "set /a WAIT=0",
             ":wait",
-            f'tasklist /fi "imagename eq {exe.name}" 2>nul | find /i "{exe.name}" >nul',
+            # /fo csv prints the full image name; the table format cuts long names
+            # at 25 characters, so the old find never matched and the script could
+            # not tell a closed app from a running one.
+            f'tasklist /fi "imagename eq {exe.name}" /fo csv /nh 2>nul | find /i "{exe.name}" >nul',
             "if errorlevel 1 goto closed",
             "set /a WAIT+=1",
-            "if %WAIT% gtr 90 goto stillrunning",
+            "if %WAIT% gtr 12 goto forceclose",
             "ping -n 2 127.0.0.1 >nul",
             "goto wait",
-            ":stillrunning",
-            'echo [%DATE% %TIME%] app never exited, giving up >> "%LOG%"',
-            "goto end",
+            ":forceclose",
+            'echo [%DATE% %TIME%] app still open, closing it >> "%LOG%"',
+            f'taskkill /f /im "{exe.name}" >nul 2>&1',
+            "ping -n 3 127.0.0.1 >nul",
             ":closed",
             'echo [%DATE% %TIME%] closed, swapping >> "%LOG%"',
             "set /a TRIES=0",

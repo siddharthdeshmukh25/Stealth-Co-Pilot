@@ -211,6 +211,8 @@ class InterviewSetup:
         self.transcriber: LocalTranscriber | None = None
         self.tray: TrayController | None = None
         self.services = LocalServices()
+        # Set when the hosted VPS is down and this PC's own backend is used.
+        self.local_backend = ""
         self.busy = False
         self._closing = False
         self.step = 1
@@ -252,6 +254,7 @@ class InterviewSetup:
         self._bind_shortcuts()
         self._tick()
         self.root.after(2500, self._check_updates_async)
+        self.root.after(1500, self._show_update_welcome)
         self._show_loading("Loading dashboard...")
         self.root.after(900, self._dismiss_loading)
         self.root.after(1100, self._maybe_first_run_setup)
@@ -670,21 +673,95 @@ class InterviewSetup:
             self.web_base_override = canonical_web_base(
                 os.environ.get("COPILOT_WEB_URL", "").strip() or PRODUCTION_WEB_URL)
             self.web_base = self.web_base_override.rstrip("/")
-            self.server_pill.set("Ready", ui.ACCENT, pulsing=False)
+            self.local_backend = ""
+            self.server_pill.set("Checking…", ui.WARN, pulsing=True)
         else:
             self.backend_url = "http://127.0.0.1:8000"
             self.web_base_override = ""
+            self.local_backend = self.backend_url
             self.lan_ip = local_ip_address()
             self.web_base = f"http://{self.lan_ip}:3000"
             self.server_pill.set("Starting", ui.WARN, pulsing=True)
         threading.Thread(target=self._start_services, args=(selected,), daemon=True).start()
 
+    @staticmethod
+    def _health_ok(url: str, timeout: float = 3.0) -> bool:
+        """True when ``url/health`` answers 200, false for anything else."""
+        try:
+            response = requests.get(f"{url}/health", timeout=timeout)
+            return response.status_code == 200
+        except requests.RequestException:
+            return False
+
+    def _resolve_remote_backend(self) -> str:
+        """Hosted VPS first; when it is down, fall back to the LAN address of this PC."""
+        env_url = os.environ.get("COPILOT_BACKEND_URL", "").strip().rstrip("/")
+        self.lan_ip = local_ip_address()
+        candidates = [env_url or PRODUCTION_BACKEND_URL]
+        for local in (f"http://{self.lan_ip}:8000", "http://127.0.0.1:8000"):
+            if local not in candidates:
+                candidates.append(local)
+        for candidate in candidates:
+            if self._health_ok(candidate, 4.0 if candidate == candidates[0] else 2.0):
+                return candidate
+        return ""
+
+    def _local_web_port(self) -> int | None:
+        """Port of a phone web app already running on this PC, if any."""
+        for port in range(3000, 3011):
+            try:
+                response = requests.get(f"http://{self.lan_ip}:{port}/", timeout=3.0)
+            except requests.RequestException:
+                continue
+            if response.status_code < 500 and "stealth" in response.text[:4000].lower():
+                return port
+        return None
+
+    def _use_backend(self, chosen: str) -> None:
+        """Point requests, captions and the phone link at ``chosen``."""
+        env_url = os.environ.get("COPILOT_BACKEND_URL", "").strip().rstrip("/") or PRODUCTION_BACKEND_URL
+        self.backend_url = chosen
+        if chosen == env_url:
+            self.local_backend = ""
+            self.web_base = self.web_base_override.rstrip("/")
+            return
+        self.local_backend = chosen
+        port = self._local_web_port()
+        fallback = self.web_base_override.rstrip("/") or PRODUCTION_WEB_URL
+        self.web_base = f"http://{self.lan_ip}:{port}" if port else fallback
+
+    def _ensure_backend(self) -> None:
+        """Re-probe when nothing answered at launch (backend started after the app)."""
+        if self._health_ok(self.backend_url, 3.0):
+            return
+        chosen = self._resolve_remote_backend()
+        if chosen:
+            self._use_backend(chosen)
+            log.info("Backend detected after retry: %s (phone link %s)", chosen, self.web_base)
+
+    def _mobile_url(self, session_id: str) -> str:
+        """Phone link; a local backend address rides along so the page can reach it."""
+        base = f"{self.web_base}/teleprompter/{quote(session_id)}"
+        if self.local_backend:
+            return f"{base}?backend={quote(self.local_backend, safe='')}"
+        return base
+
     def _start_services(self, selected_mode):
         if selected_mode == "VPS Server":
             # Hosted backend: nothing local to start, and no inbound LAN rule is needed.
             self.firewall_ok = True
-            log.info("Using remote backend %s; local services skipped.", self.backend_url)
-            self._post(lambda: self._server_mode_ready(selected_mode))
+            chosen = self._resolve_remote_backend()
+            if not chosen:
+                log.warning("No backend answered: VPS is down and no local backend runs on port 8000")
+                self._post(lambda: self._show_service_error("VPS is down and no local backend answers on port 8000"))
+                return
+            self._use_backend(chosen)
+            if self.local_backend:
+                log.info("VPS unreachable; using local backend %s (phone link %s)", chosen, self.web_base)
+                self._post(lambda url=chosen: self._backend_fallback(url))
+            else:
+                log.info("Using remote backend %s; local services skipped.", self.backend_url)
+                self._post(lambda: self._server_mode_ready(selected_mode))
             return
         self.firewall_ok = inbound_ports_open()
         try:
@@ -704,9 +781,15 @@ class InterviewSetup:
             return
         self.server_pill.set("Ready", ui.ACCENT, pulsing=False)
 
+    def _backend_fallback(self, url):
+        if self.server_mode_var.get() != "VPS Server":
+            return
+        self.server_pill.set("Local", ui.WARN, pulsing=False)
+        show_toast(self.root, f"VPS is down — connected to your local backend at {url}", "warn", 6000)
+
     def _show_service_error(self, error):
         self.server_pill.set("Server issue", ui.DANGER, pulsing=False)
-        show_toast(self.root, f"Local server could not start: {error[:90]}", "error")
+        show_toast(self.root, f"Server problem: {error[:110]}", "error", 6000)
 
     # --------------------------------------------------------------- steps
     def _update_chrome(self):
@@ -1277,6 +1360,7 @@ class InterviewSetup:
 
     def _create_session_request(self):
         try:
+            self._ensure_backend()
             health = requests.get(f"{self.backend_url}/health", timeout=8)
             if health.status_code >= 400:
                 raise RuntimeError(response_error(health))
@@ -1315,7 +1399,7 @@ class InterviewSetup:
         self._dismiss_loading()
         self.session_id = session["session_id"]
         self.pairing_code = session["pairing_code"]
-        self.mobile_url = f"{self.web_base}/teleprompter/{quote(self.session_id)}"
+        self.mobile_url = self._mobile_url(self.session_id)
         self.step = 4
         self.max_step = 4
         self._render_step(animate=False)
@@ -1438,6 +1522,7 @@ class InterviewSetup:
     def _restore_session_request(self, saved: dict) -> None:
         session_id = str(saved.get("session_id") or "")
         try:
+            self._ensure_backend()
             response = requests.get(f"{self.backend_url}/api/session/{quote(session_id)}", timeout=10)
         except requests.RequestException as exc:
             log.info("Saved room could not be checked yet: %s", type(exc).__name__)
@@ -1463,7 +1548,7 @@ class InterviewSetup:
         self.job_title_value = str(saved.get("job_title") or self.job_title_value)
         self.job_description_value = str(saved.get("job_description") or self.job_description_value)
         self.resume_path = str(saved.get("resume_path") or self.resume_path)
-        self.mobile_url = f"{self.web_base}/teleprompter/{quote(self.session_id)}"
+        self.mobile_url = self._mobile_url(self.session_id)
         elapsed = float(saved.get("elapsed") or 0)
         self.started_at = time.monotonic() - elapsed if elapsed else time.monotonic()
         self.step, self.max_step = 4, 4
@@ -2051,8 +2136,9 @@ class InterviewSetup:
         kind = "only the changed data" if update.has_patch else "the full installer"
         confirmed = messagebox.askyesno(
             APP_TITLE,
-            f"Install v{update.version} now?\n\nDownload: {size_mb:.1f} MB ({kind}).\n"
-            "The app restarts itself when the update is ready.",
+            f"Restart & update to v{update.version}?\n\n"
+            f"Download: {size_mb:.1f} MB ({kind}).\n"
+            "The app closes, installs the update in the background and opens again on the new version.",
             parent=self.root)
         if not confirmed:
             return
@@ -2146,12 +2232,25 @@ class InterviewSetup:
             show_toast(self.root, "This build cannot update itself - grab the new EXE from the website.",
                        "warn", 5200)
             return
-        self._update_status("Installing - the app restarts in a moment.")
+        self._update_status("Restarting with the new version…")
         if self.update_bar is not None and self.update_bar.winfo_exists():
             self.update_bar.set(1.0, animate=False)
         if self.update_count is not None and self.update_count.winfo_exists():
-            self.update_count.configure(text="Download complete")
+            self.update_count.configure(text="Download complete · closing now")
+        if self.update is not None:
+            # The new EXE reads this on launch and shows "Updated to vX".
+            updater.write_settings(updated_to=self.update.version)
         self.root.after(600, self._quit_for_update)
+
+    def _show_update_welcome(self) -> None:
+        """After the swap script starts this build, confirm the update landed."""
+        marker = str(updater.read_settings().get("updated_to") or "").strip()
+        if not marker:
+            return
+        updater.write_settings(updated_to="")
+        log.info("Launched after an update: marker v%s, running v%s", marker, APP_VERSION)
+        if updater.version_key(marker) == updater.version_key(APP_VERSION):
+            show_toast(self.root, f"Updated to v{APP_VERSION}", "success", 4200)
 
     def _quit_for_update(self) -> None:
         """Exit hard so the swap script can replace the EXE straight away.
