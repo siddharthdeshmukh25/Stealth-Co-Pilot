@@ -2446,6 +2446,14 @@ class InterviewSetup:
             self.root.destroy()
         except tk.TclError:
             pass
+        # Exit hard, like the update path: a normal interpreter shutdown can
+        # leave a file handle or loaded DLL in the PyInstaller temp folder and
+        # trigger the "failed to remove temporary directory" dialog on close.
+        try:
+            logging.shutdown()
+        except Exception:  # noqa: BLE001 - exiting must never be blocked
+            pass
+        os._exit(0)
 
 
 if __name__ == "__main__":
